@@ -2,10 +2,28 @@
 header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Internal-Secret");
 
 if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "OPTIONS") {
     http_response_code(200);
+    exit;
+}
+
+require_once __DIR__ . '/config/credentials.php';
+
+// Security Check: Enforce internal secret authorization for direct HTTP requests and fail-closed CLI
+if (!verifyInternalSecret()) {
+    if (php_sapi_name() === 'cli') {
+        fwrite(STDERR, "Error: SMARTCART_INTERNAL_INGESTION_SECRET is not configured in environment. CLI execution blocked.\n");
+        exit(1);
+    }
+    http_response_code(401);
+    echo json_encode([
+        'status' => 'error',
+        'success' => false,
+        'error_code' => 'UNAUTHORIZED',
+        'message' => 'Unauthorized: valid internal ingestion secret is required (via X-Internal-Secret or Bearer token).'
+    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
     exit;
 }
 
@@ -26,9 +44,10 @@ try {
 } catch (Exception $e) {
     error_log("Database connection in sync_product_prices unavailable: " . $e->getMessage());
 }
-require_once __DIR__ . '/config/credentials.php';
 require_once __DIR__ . '/services/AmazonCreatorsService.php';
 require_once __DIR__ . '/services/FlipkartAffiliateService.php';
+require_once __DIR__ . '/services/RapidApiAmazonService.php';
+require_once __DIR__ . '/services/MarketplacePriceHistoryService.php';
 
 // Accept JSON body or Query Params
 $body = json_decode(file_get_contents('php://input'), true) ?? [];
@@ -45,15 +64,33 @@ if (empty($productId) && empty($productName)) {
     exit;
 }
 
-if (!isset($conn) || !($conn instanceof PDO)) {
-    http_response_code(500);
+require_once __DIR__ . '/services/MarketplaceCollectionLock.php';
+$collectionLock = new MarketplaceCollectionLock();
+if (!$collectionLock->acquire()) {
+    if (php_sapi_name() === 'cli') {
+        fwrite(STDERR, "Error: [COLLECTION_ALREADY_RUNNING] Another marketplace price collection operation is currently in progress.\n");
+        exit(1);
+    }
+    http_response_code(409);
     echo json_encode([
         'status' => 'error',
         'success' => false,
-        'message' => 'Database connection unavailable.'
-    ], JSON_UNESCAPED_SLASHES);
+        'error_code' => 'COLLECTION_ALREADY_RUNNING',
+        'message' => 'Another marketplace price collection operation is currently in progress.'
+    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
     exit;
 }
+
+try {
+    if (!isset($conn) || !($conn instanceof PDO)) {
+        http_response_code(500);
+        echo json_encode([
+            'status' => 'error',
+            'success' => false,
+            'message' => 'Database connection unavailable.'
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
 
 // 1. Resolve product from DB
 $resolvedProduct = null;
@@ -77,11 +114,23 @@ $finalName = $resolvedProduct['name'] ?? $productName;
 
 $storesUpdated = [];
 $errors = [];
+$historyRecorded = [];
+$historyService = new MarketplacePriceHistoryService($conn);
 
-// 2. Fetch Amazon
-$amazonService = new AmazonCreatorsService();
-$amzResult = $amazonService->searchProducts($finalName, 1);
-if ($amzResult['success'] && !empty($amzResult['items'])) {
+// 2. Fetch Amazon (PA-API v5 or RapidAPI fallback)
+$amzResult = null;
+if (isAmazonConfigured()) {
+    $amazonService = new AmazonCreatorsService();
+    $amzResult = $amazonService->searchProducts($finalName, 1);
+} elseif (isRapidApiConfigured()) {
+    $rapidService = new RapidApiAmazonService();
+    $amzResult = $rapidService->searchProducts($finalName, 1);
+} else {
+    $amazonService = new AmazonCreatorsService();
+    $amzResult = $amazonService->searchProducts($finalName, 1);
+}
+
+if ($amzResult && $amzResult['success'] && !empty($amzResult['items'])) {
     $item = $amzResult['items'][0];
     try {
         $stmt = $conn->prepare("INSERT INTO store_platform_prices 
@@ -122,6 +171,12 @@ if ($amzResult['success'] && !empty($amzResult['items'])) {
             ':img' => $item['image_url']
         ]);
         $storesUpdated[] = 'amazon';
+
+        // Record genuine observation into marketplace_price_history
+        $histRes = $historyService->recordFromStoreItem($finalId, $item);
+        if ($histRes['success']) {
+            $historyRecorded[] = $histRes;
+        }
     } catch (Exception $e) {
         $errors['amazon_db'] = $e->getMessage();
     }
@@ -176,6 +231,12 @@ if ($flpResult['success'] && !empty($flpResult['items'])) {
             ':img' => $item['image_url']
         ]);
         $storesUpdated[] = 'flipkart';
+
+        // Record genuine observation into marketplace_price_history
+        $histRes = $historyService->recordFromStoreItem($finalId, $item);
+        if ($histRes['success']) {
+            $historyRecorded[] = $histRes;
+        }
     } catch (Exception $e) {
         $errors['flipkart_db'] = $e->getMessage();
     }
@@ -189,14 +250,18 @@ if ($flpResult['success'] && !empty($flpResult['items'])) {
 $isFullSuccess = count($storesUpdated) === 2;
 $isPartial = count($storesUpdated) > 0;
 
-echo json_encode([
-    'status' => $isFullSuccess ? 'success' : ($isPartial ? 'partial_success' : 'failed'),
-    'product_id' => $finalId,
-    'product_name' => $finalName,
-    'timestamp' => date('c'),
-    'stores_updated' => $storesUpdated,
-    'diagnostics' => $errors,
-    'message' => $isFullSuccess 
-        ? 'Synchronized live Amazon and Flipkart prices into MySQL store_platform_prices table.' 
-        : ($isPartial ? 'Partially synchronized available platform prices.' : 'Could not synchronize live prices. Check credentials and diagnostics.')
-], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+    echo json_encode([
+        'status' => $isFullSuccess ? 'success' : ($isPartial ? 'partial_success' : 'failed'),
+        'product_id' => $finalId,
+        'product_name' => $finalName,
+        'timestamp' => date('c'),
+        'stores_updated' => $storesUpdated,
+        'history_recorded' => $historyRecorded,
+        'diagnostics' => $errors,
+        'message' => $isFullSuccess
+            ? 'Synchronized live Amazon and Flipkart prices into MySQL store_platform_prices and marketplace_price_history tables.'
+            : ($isPartial ? 'Partially synchronized available platform prices and recorded history.' : 'Could not synchronize live prices. Check credentials and diagnostics.')
+    ], JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+} finally {
+    $collectionLock->release();
+}

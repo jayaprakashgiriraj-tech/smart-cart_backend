@@ -1,0 +1,331 @@
+{
+	"info": {
+		"_postman_id": "smartcart-phase3-price-history-v1",
+		"name": "Smart Cart AI - Phase 3 Price History API Tests",
+		"description": "Validation test collection for Phase 3 genuine historical price retrieval from marketplace_price_history without synthetic mathematical generation.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. Query Genuine History (All Platforms - Empty State)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 200 OK\", function () {",
+							"    pm.expect(pm.response.code).to.eql(200);",
+							"});",
+							"pm.test(\"Response returns empty history with no_history status and live_sync=false\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(true);",
+							"    pm.expect(json.status).to.eql(\"success\");",
+							"    pm.expect(json.product_id).to.eql(\"mob_s23\");",
+							"    pm.expect(json.platform).to.eql(\"all\");",
+							"    pm.expect(json.history_status).to.eql(\"no_history\");",
+							"    pm.expect(json.record_count).to.eql(0);",
+							"    pm.expect(json.live_sync).to.eql(false);",
+							"    pm.expect(json.history).to.be.an(\"array\").that.is.empty;",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=mob_s23",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						}
+					]
+				},
+				"description": "Verifies that history.php returns an empty array with history_status='no_history' and live_sync=false when zero observations exist in marketplace_price_history."
+			},
+			"response": []
+		},
+		{
+			"name": "2. Query History for Amazon Platform Independently",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 200 OK\", function () {",
+							"    pm.expect(pm.response.code).to.eql(200);",
+							"});",
+							"pm.test(\"Platform is amazon and history_status is returned\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(true);",
+							"    pm.expect(json.platform).to.eql(\"amazon\");",
+							"    pm.expect(json.history_status).to.be.oneOf([\"no_history\", \"insufficient_history\", \"available\"]);",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=mob_s23&platform=amazon",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						},
+						{
+							"key": "platform",
+							"value": "amazon"
+						}
+					]
+				},
+				"description": "Verifies that Amazon historical records can be queried independently."
+			},
+			"response": []
+		},
+		{
+			"name": "3. Query History for Flipkart Platform Independently",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 200 OK\", function () {",
+							"    pm.expect(pm.response.code).to.eql(200);",
+							"});",
+							"pm.test(\"Platform is flipkart and history_status is returned\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(true);",
+							"    pm.expect(json.platform).to.eql(\"flipkart\");",
+							"    pm.expect(json.history_status).to.be.oneOf([\"no_history\", \"insufficient_history\", \"available\"]);",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=mob_s23&platform=flipkart",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						},
+						{
+							"key": "platform",
+							"value": "flipkart"
+						}
+					]
+				},
+				"description": "Verifies that Flipkart historical records can be queried independently."
+			},
+			"response": []
+		},
+		{
+			"name": "4. Reject Non-Existent Product (HTTP 404)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 404 Not Found\", function () {",
+							"    pm.expect(pm.response.code).to.eql(404);",
+							"});",
+							"pm.test(\"Error code is PRODUCT_NOT_FOUND\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(false);",
+							"    pm.expect(json.error_code).to.eql(\"PRODUCT_NOT_FOUND\");",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=nonexistent_product_xyz_123",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "nonexistent_product_xyz_123"
+						}
+					]
+				},
+				"description": "Verifies that querying a non-existent product returns HTTP 404 PRODUCT_NOT_FOUND."
+			},
+			"response": []
+		},
+		{
+			"name": "5. Reject POST Method (Never Insert via GET or Disallowed Method)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 405 Method Not Allowed\", function () {",
+							"    pm.expect(pm.response.code).to.eql(405);",
+							"});",
+							"pm.test(\"Error code is METHOD_NOT_ALLOWED\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(false);",
+							"    pm.expect(json.error_code).to.eql(\"METHOD_NOT_ALLOWED\");",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"product_id\": \"mob_s23\",\n    \"observed_price\": 49999\n}"
+				},
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=mob_s23",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						}
+					]
+				},
+				"description": "Verifies that POST requests to history.php are rejected with HTTP 405 Method Not Allowed."
+			},
+			"response": []
+		},
+		{
+			"name": "6. Backward Compatibility for Android Product Object",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 200 OK\", function () {",
+							"    pm.expect(pm.response.code).to.eql(200);",
+							"});",
+							"pm.test(\"Product object contains expected Android fields\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.product).to.be.an(\"object\");",
+							"    pm.expect(json.product.id).to.eql(\"mob_s23\");",
+							"    pm.expect(json.product.numeric_price).to.be.a(\"number\");",
+							"    pm.expect(json.product.name).to.be.a(\"string\");",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/price_tracking/history.php?product_id=mob_s23",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"price_tracking",
+						"history.php"
+					],
+					"query": [
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						}
+					]
+				},
+				"description": "Verifies backward compatibility with Android PriceTrackingRepository parser."
+			},
+			"response": []
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost/smartcart_backend",
+			"type": "string"
+		}
+	]
+}

@@ -1,0 +1,18 @@
+# ========================================================
+# Smart Cart AI - Backend Version Control Exclusions
+# ========================================================
+
+# Database backups directory and local backup dumps
+/database/backups/
+*.sql.bak
+*.dump
+
+# Runtime logs
+/logs/*.log
+
+# Windows & OS metadata
+Thumbs.db
+.DS_Store
+
+# Local untracked secrets
+/integrations/config/credentials.local.php

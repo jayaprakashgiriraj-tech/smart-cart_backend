@@ -1,0 +1,237 @@
+{
+	"info": {
+		"_postman_id": "smartcart-phase2.1.4-marketplace-price-history-v4",
+		"name": "Smart Cart AI - Phase 2.1.4 Marketplace Price History Tests",
+		"description": "Validation test collection for Phase 2.1.4 verifying that direct HTTP price observation ingestion is completely blocked (HTTP 405 Method Not Allowed), and only authenticated read-only historical queries are permitted.\n\nSECURITY & CONFIGURATION INSTRUCTIONS:\n1. This collection contains NO hardcoded secrets. The 'internal_secret' variable is empty by default.\n2. To test authenticated endpoints locally, configure SMARTCART_INTERNAL_INGESTION_SECRET in your server environment and set 'internal_secret' in Postman to match.\n3. Direct HTTP POST observation ingestion is permanently disabled (HTTP 405). Zero inserts are performed against the production database.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. Block HTTP POST Ingestion Attempt (HTTP 405)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 405 Method Not Allowed\", function () {",
+							"    pm.expect(pm.response.code).to.eql(405);",
+							"});",
+							"pm.test(\"Error code is HTTP_INGESTION_DISABLED\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(false);",
+							"    pm.expect(json.error_code).to.eql(\"HTTP_INGESTION_DISABLED\");",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Accept",
+						"value": "application/json"
+					},
+					{
+						"key": "X-Internal-Secret",
+						"value": "{{internal_secret}}"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"product_id\": \"mob_s23\",\n    \"platform\": \"amazon\",\n    \"platform_item_id\": \"B0BY8MCQ9S\",\n    \"observed_price\": 49999\n}"
+				},
+				"url": {
+					"raw": "{{base_url}}/integrations/record_observation.php",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"integrations",
+						"record_observation.php"
+					]
+				},
+				"description": "Verifies that all HTTP POST requests attempting to record observations are blocked with HTTP 405 HTTP_INGESTION_DISABLED."
+			},
+			"response": []
+		},
+		{
+			"name": "2. Block Unauthenticated Ingestion Attempt (HTTP 405)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 405 Method Not Allowed\", function () {",
+							"    pm.expect(pm.response.code).to.eql(405);",
+							"});",
+							"pm.test(\"Error code is HTTP_INGESTION_DISABLED\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(false);",
+							"    pm.expect(json.error_code).to.eql(\"HTTP_INGESTION_DISABLED\");",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					},
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"product_id\": \"mob_s23\",\n    \"platform\": \"flipkart\",\n    \"platform_item_id\": \"itm5b94ef418eb64\",\n    \"observed_price\": 51999\n}"
+				},
+				"url": {
+					"raw": "{{base_url}}/integrations/record_observation.php",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"integrations",
+						"record_observation.php"
+					]
+				},
+				"description": "Verifies that unauthenticated HTTP POST ingestion attempts are immediately rejected with HTTP 405."
+			},
+			"response": []
+		},
+		{
+			"name": "3. Query History Without Secret (HTTP 401 or 503)",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 401 Unauthorized or 503 Ingestion Disabled\", function () {",
+							"    pm.expect(pm.response.code).to.be.oneOf([401, 503]);",
+							"});",
+							"pm.test(\"Success is false\", function () {",
+							"    var json = pm.response.json();",
+							"    pm.expect(json.success).to.eql(false);",
+							"});"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/integrations/record_observation.php?action=history&product_id=mob_s23",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"integrations",
+						"record_observation.php"
+					],
+					"query": [
+						{
+							"key": "action",
+							"value": "history"
+						},
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						}
+					]
+				},
+				"description": "Verifies that querying historical observations without valid secret header is protected and returns HTTP 401 (or 503)."
+			},
+			"response": []
+		},
+		{
+			"name": "4. Authenticated Read-Only History Query",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status code is 200 OK (or 401/503 if secret unconfigured)\", function () {",
+							"    pm.expect(pm.response.code).to.be.oneOf([200, 401, 503]);",
+							"});",
+							"if (pm.response.code === 200) {",
+							"    pm.test(\"Returns observations array with read-only structure\", function () {",
+							"        var json = pm.response.json();",
+							"        pm.expect(json.success).to.eql(true);",
+							"        pm.expect(json.product_id).to.eql(\"mob_s23\");",
+							"        pm.expect(json.observations).to.be.an(\"array\");",
+							"    });",
+							"}"
+						],
+						"type": "text/javascript"
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [
+					{
+						"key": "Accept",
+						"value": "application/json"
+					},
+					{
+						"key": "X-Internal-Secret",
+						"value": "{{internal_secret}}"
+					}
+				],
+				"url": {
+					"raw": "{{base_url}}/integrations/record_observation.php?action=history&product_id=mob_s23",
+					"host": [
+						"{{base_url}}"
+					],
+					"path": [
+						"integrations",
+						"record_observation.php"
+					],
+					"query": [
+						{
+							"key": "action",
+							"value": "history"
+						},
+						{
+							"key": "product_id",
+							"value": "mob_s23"
+						}
+					]
+				},
+				"description": "Verifies that authenticated read-only historical queries return observation history safely without performing any database writes."
+			},
+			"response": []
+		}
+	],
+	"variable": [
+		{
+			"key": "base_url",
+			"value": "http://localhost/smartcart_backend",
+			"type": "string"
+		},
+		{
+			"key": "internal_secret",
+			"value": "",
+			"type": "string",
+			"description": "Leave empty by default. Set in Postman environment to match SMARTCART_INTERNAL_INGESTION_SECRET configured on your server to test authorized queries."
+		}
+	]
+}

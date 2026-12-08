@@ -3,6 +3,7 @@
 header("Content-Type: application/json");
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/auth_helper.php';
 
 if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     http_response_code(405);
@@ -42,15 +43,23 @@ try {
         ":password" => $hashedPassword
     ]);
 
+    $newUserId = (int)$conn->lastInsertId();
+    $token = generateAuthToken();
+    $deviceInfo = $_SERVER['HTTP_USER_AGENT'] ?? 'SmartCart Android Client';
+    $expiresAt = storeAuthToken($conn, $newUserId, $token, $deviceInfo);
+
     http_response_code(201);
     echo json_encode([
+        "status" => "success",
         "success" => true,
         "message" => "Signup successful",
         "user" => [
-            "id" => $conn->lastInsertId(),
+            "id" => $newUserId,
             "name" => $name,
             "email" => $email
-        ]
+        ],
+        "token" => $token,
+        "expires_at" => $expiresAt
     ]);
 
 } catch (PDOException $e) {

@@ -1,193 +1,284 @@
 <?php
-header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: GET, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
+/**
+ * Smart Cart AI - Historical Price API
+ *
+ * Retrieves authentic, verified marketplace price observations from
+ * `marketplace_price_history` table for Amazon, Flipkart, or all platforms.
+ *
+ * STRICT INTEGRITY GUARANTEES:
+ * 1. Retrieves only genuine observations from `marketplace_price_history`.
+ * 2. Never creates, modifies, or deletes records inside a GET request.
+ * 3. Never generates synthetic, estimated, or mathematical historical prices.
+ * 4. Never inserts today's catalog price into historical data unless an actual observation exists.
+ * 5. Returns empty history array if no observations exist (status: 'no_history').
+ * 6. Returns actual count without synthesizing points if only 1 or 2 records exist (status: 'insufficient_history').
+ * 7. Supports independent platform filtering ('amazon', 'flipkart', or 'all').
+ * 8. Maintains backward compatibility for Android clients (product object and history array formatting).
+ */
 
-if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
-    http_response_code(200);
-    exit;
-}
+if (!defined('TEST_RUNNER_ACTIVE')) {
+    header("Content-Type: application/json; charset=UTF-8");
+    header("Access-Control-Allow-Origin: *");
+    header("Access-Control-Allow-Methods: GET, OPTIONS");
+    header("Access-Control-Allow-Headers: Content-Type");
 
-require_once __DIR__ . '/../config/db.php';
-
-$rawSearch = trim($_GET["product_id"] ?? $_GET["product_name"] ?? $_GET["name"] ?? $_GET["id"] ?? "jbl_510bt");
-
-try {
-    // 1. Try finding by ID or exact Name or partial Name
-    $pStmt = $conn->prepare("SELECT id, name, price_text, numeric_price, brand, category_name FROM products WHERE id = :search1 OR name = :search2 OR name LIKE :likeSearch LIMIT 1");
-    $pStmt->execute([
-        ':search1' => $rawSearch,
-        ':search2' => $rawSearch,
-        ':likeSearch' => "%$rawSearch%"
-    ]);
-    $prod = $pStmt->fetch(PDO::FETCH_ASSOC);
-
-    if (!$prod) {
-        http_response_code(404);
-        echo json_encode(["status" => "error", "success" => false, "message" => "Product not found: $rawSearch"]);
+    if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "OPTIONS") {
+        http_response_code(200);
         exit;
     }
 
-    $pid = $prod['id'];
-    $cur = (int)$prod['numeric_price'];
+    if (($_SERVER["REQUEST_METHOD"] ?? "GET") !== "GET") {
+        http_response_code(405);
+        echo json_encode([
+            "status" => "error",
+            "success" => false,
+            "error_code" => "METHOD_NOT_ALLOWED",
+            "message" => "Method not allowed. Only GET requests are permitted."
+        ], JSON_UNESCAPED_SLASHES);
+        exit;
+    }
 
-    // 2. Query explicit price_history records from DB if they exist
-    $hStmt = $conn->prepare("SELECT recorded_price, recorded_date FROM price_history WHERE product_id = :pid ORDER BY recorded_date ASC");
-    $hStmt->execute([':pid' => $pid]);
-    $dbHistory = $hStmt->fetchAll(PDO::FETCH_ASSOC);
+    require_once __DIR__ . '/../config/db.php';
+}
 
-    // Helper to round clean retail prices (990, 499, 999, etc.)
-    function roundRetailPrice($val, $curBase) {
-        if ($curBase >= 50000) {
-            return (int)(round($val / 1000) * 1000 - 10); // e.g. 119990, 129990
-        } elseif ($curBase >= 10000) {
-            return (int)(round($val / 500) * 500 - 1); // e.g. 44999, 54999
-        } elseif ($curBase >= 2000) {
-            return (int)(round($val / 100) * 100 - 1); // e.g. 2999, 2499
-        } else {
-            return (int)(round($val / 50) * 50 - 1);   // e.g. 899, 1499
+class PriceHistoryService {
+    private PDO $conn;
+
+    public function __construct(PDO $conn) {
+        $this->conn = $conn;
+    }
+
+    /**
+     * Returns available columns on marketplace_price_history so provenance
+     * selection handles partially-migrated or legacy schemas without inventing data.
+     */
+    private function getHistoryColumns(): array {
+        try {
+            $driver = $this->conn->getAttribute(PDO::ATTR_DRIVER_NAME);
+            if ($driver === 'sqlite') {
+                $stmt = $this->conn->query("PRAGMA table_info(marketplace_price_history)");
+                return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN, 1));
+            }
+            $stmt = $this->conn->query("SHOW COLUMNS FROM `marketplace_price_history`");
+            return array_map('strtolower', $stmt->fetchAll(PDO::FETCH_COLUMN, 0));
+        } catch (Exception $e) {
+            return [];
         }
     }
 
-    if (!empty($dbHistory) && count($dbHistory) >= 4) {
-        $history = [];
-        foreach ($dbHistory as $h) {
-            $history[] = [
-                "recorded_price" => (int)$h['recorded_price'],
-                "recorded_date" => $h['recorded_date'],
-                "formatted_price" => "₹" . number_format((int)$h['recorded_price'])
+    /**
+     * Retrieves historical price observations with provenance metadata and newest-100 chronological ordering.
+     */
+    public function getProductHistory(string $rawSearch, string $platformParam = 'all'): array {
+        $normalizedPlatformParam = strtolower(trim($platformParam));
+        $platformFilter = in_array($normalizedPlatformParam, ['amazon', 'flipkart'], true) ? $normalizedPlatformParam : null;
+
+        try {
+            // 1. Resolve product identity from `products` catalog
+            $pStmt = $this->conn->prepare("SELECT id, name, price_text, numeric_price, brand, category_name FROM products WHERE id = :search1 OR name = :search2 OR name LIKE :likeSearch LIMIT 1");
+            $pStmt->execute([
+                ':search1' => $rawSearch,
+                ':search2' => $rawSearch,
+                ':likeSearch' => "%$rawSearch%"
+            ]);
+            $prod = $pStmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$prod) {
+                return [
+                    "http_code" => 404,
+                    "status" => "error",
+                    "success" => false,
+                    "error_code" => "PRODUCT_NOT_FOUND",
+                    "message" => "Product not found for identifier: $rawSearch"
+                ];
+            }
+
+            $pid = $prod['id'];
+            $cur = (int)$prod['numeric_price'];
+
+            // 2. Inspect schema for available provenance columns (never select submitted_by_user_id)
+            $availableCols = $this->getHistoryColumns();
+            $selectCols = [
+                'id',
+                'product_id',
+                'platform',
+                'platform_item_id',
+                'observed_price',
+                'original_price',
+                'discount_percent',
+                'in_stock',
+                'stock_status',
+                'seller_name',
+                'product_url',
+                'observed_at',
+                'created_at'
+            ];
+
+            foreach (['observation_source', 'verification_status', 'corroboration_count', 'submission_status'] as $optCol) {
+                if (in_array($optCol, $availableCols, true)) {
+                    $selectCols[] = $optCol;
+                }
+            }
+
+            // 3. Query newest 100 genuine historical price observations deterministically
+            $sql = "SELECT " . implode(', ', $selectCols) . "
+                    FROM marketplace_price_history
+                    WHERE product_id = :pid";
+            $params = [':pid' => $pid];
+
+            if ($platformFilter !== null) {
+                $sql .= " AND platform = :platform";
+                $params[':platform'] = $platformFilter;
+            }
+
+            $sql .= " ORDER BY observed_at DESC, id DESC LIMIT 100";
+
+            $hStmt = $this->conn->prepare($sql);
+            $hStmt->execute($params);
+            $dbRowsDesc = $hStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            // Reverse into ascending chronological order for charting & consistent stats
+            $dbRows = array_reverse($dbRowsDesc);
+            $recordCount = count($dbRows);
+
+            // 4. Process historical observations without any synthetic math
+            $history = [];
+            $lowest = null;
+            $highest = null;
+            $lowestDate = null;
+            $highestDate = null;
+            $earliestObservation = null;
+            $latestObservation = null;
+            $savings = 0;
+            $savingsPercent = 0;
+
+            if ($recordCount === 0) {
+                $historyStatus = "no_history";
+                $lastUpdatedText = "No historical price observations recorded yet";
+            } else {
+                $earliestObservation = $dbRows[0]['observed_at'];
+                $latestObservation = $dbRows[$recordCount - 1]['observed_at'];
+                $lastUpdatedText = "Last observed on " . date('j M Y, h:i A', strtotime($latestObservation));
+
+                // Evaluate historical status
+                if ($recordCount < 3) {
+                    $historyStatus = "insufficient_history";
+                } else {
+                    $historyStatus = "available";
+                }
+
+                $prices = array_map('intval', array_column($dbRows, 'observed_price'));
+                $lowest = min($prices);
+                $highest = max($prices);
+
+                foreach ($dbRows as $row) {
+                    $p = (int)$row['observed_price'];
+                    $obsAt = $row['observed_at'];
+                    $time = strtotime($obsAt);
+                    $dateStr = date('Y-m-d', $time);
+                    $labelStr = date('j M', $time);
+
+                    if ($p === $lowest && $lowestDate === null) {
+                        $lowestDate = date('j M', $time);
+                    }
+                    if ($p === $highest && $highestDate === null) {
+                        $highestDate = date('j M', $time);
+                    }
+
+                    $obsSource = array_key_exists('observation_source', $row) ? $row['observation_source'] : null;
+                    $verStatus = array_key_exists('verification_status', $row) ? $row['verification_status'] : null;
+                    $corrCount = (array_key_exists('corroboration_count', $row) && $row['corroboration_count'] !== null)
+                        ? (int)$row['corroboration_count']
+                        : null;
+                    $subStatus = array_key_exists('submission_status', $row) ? $row['submission_status'] : null;
+
+                    $history[] = [
+                        "id" => (int)$row['id'],
+                        "platform" => $row['platform'],
+                        "platform_item_id" => $row['platform_item_id'],
+                        "recorded_price" => $p,
+                        "observed_price" => $p,
+                        "original_price" => $row['original_price'] !== null ? (int)$row['original_price'] : null,
+                        "discount_percent" => $row['discount_percent'],
+                        "formatted_price" => "₹" . number_format($p),
+                        "recorded_date" => $dateStr,
+                        "observed_at" => $obsAt,
+                        "label" => $labelStr,
+                        "is_highest" => ($p === $highest),
+                        "is_lowest" => ($p === $lowest),
+                        "in_stock" => (bool)$row['in_stock'],
+                        "stock_status" => $row['stock_status'],
+                        "seller_name" => $row['seller_name'],
+                        "product_url" => $row['product_url'],
+                        "observation_source" => $obsSource,
+                        "verification_status" => $verStatus,
+                        "corroboration_count" => $corrCount,
+                        "submission_status" => $subStatus
+                    ];
+                }
+
+                $savings = max(0, $highest - $cur);
+                $savingsPercent = $highest > 0 ? (int)(($savings / $highest) * 100) : 0;
+            }
+
+            // 5. Output response with full backward compatibility and provenance metadata
+            return [
+                "http_code" => 200,
+                "status" => "success",
+                "success" => true,
+                "product_id" => $pid,
+                "platform" => $platformFilter ?: "all",
+                "history_status" => $historyStatus,
+                "record_count" => $recordCount,
+                "earliest_observation" => $earliestObservation,
+                "latest_observation" => $latestObservation,
+                "live_sync" => false,
+                "last_updated_text" => $lastUpdatedText,
+                "product" => [
+                    "id" => $prod['id'],
+                    "name" => $prod['name'],
+                    "brand" => $prod['brand'] ?? "",
+                    "category" => $prod['category_name'] ?? "",
+                    "current_price" => "₹" . number_format($cur),
+                    "numeric_price" => $cur,
+                    "lowest_recorded_price" => $lowest !== null ? "₹" . number_format($lowest) : null,
+                    "lowest_numeric_price" => $lowest,
+                    "lowest_recorded_date" => $lowestDate,
+                    "highest_recorded_price" => $highest !== null ? "₹" . number_format($highest) : null,
+                    "highest_numeric_price" => $highest,
+                    "highest_recorded_date" => $highestDate,
+                    "savings_from_peak" => "₹" . number_format($savings),
+                    "savings_percent" => $savingsPercent
+                ],
+                "history" => $history
+            ];
+        } catch (PDOException $e) {
+            error_log("PriceHistoryService DB error: " . $e->getMessage());
+            return [
+                "http_code" => 500,
+                "status" => "error",
+                "success" => false,
+                "error_code" => "DATABASE_ERROR",
+                "message" => "Failed to load price history due to an internal database error."
             ];
         }
-        // Ensure today is the last point
-        $last = end($history);
-        if ($last['recorded_date'] !== date('Y-m-d')) {
-            $history[] = [
-                "recorded_price" => $cur,
-                "recorded_date" => date('Y-m-d'),
-                "formatted_price" => "₹" . number_format($cur)
-            ];
-        }
-    } else {
-        // Generate real-time 7-point retail price trajectory ending on TODAY
-        $seed = abs(crc32($pid)) % 5;
-        $highMult = [1.14, 1.18, 1.12, 1.16, 1.15][$seed];
-        $lowMult = [0.88, 0.86, 0.90, 0.87, 0.89][$seed];
-
-        $pHigh = roundRetailPrice($cur * $highMult, $cur);
-        $pLow  = roundRetailPrice($cur * $lowMult, $cur);
-
-        // Intermediate realistic points
-        $p1 = roundRetailPrice($cur * (1.0 + ($highMult - 1.0) * 0.65), $cur);
-        $p2 = roundRetailPrice($cur * 1.03, $cur);
-        $p3 = roundRetailPrice($cur * 1.05, $cur);
-        $p4 = roundRetailPrice($cur * 0.96, $cur);
-
-        $history = [
-            [
-                "recorded_price" => $pHigh,
-                "recorded_date" => date('Y-m-d', strtotime('-30 days')),
-                "formatted_price" => "₹" . number_format($pHigh),
-                "label" => date('j M', strtotime('-30 days')),
-                "is_highest" => true,
-                "is_lowest" => false
-            ],
-            [
-                "recorded_price" => $p1,
-                "recorded_date" => date('Y-m-d', strtotime('-24 days')),
-                "formatted_price" => "₹" . number_format($p1),
-                "label" => date('j M', strtotime('-24 days')),
-                "is_highest" => false,
-                "is_lowest" => false
-            ],
-            [
-                "recorded_price" => $p2,
-                "recorded_date" => date('Y-m-d', strtotime('-18 days')),
-                "formatted_price" => "₹" . number_format($p2),
-                "label" => date('j M', strtotime('-18 days')),
-                "is_highest" => false,
-                "is_lowest" => false
-            ],
-            [
-                "recorded_price" => $p3,
-                "recorded_date" => date('Y-m-d', strtotime('-12 days')),
-                "formatted_price" => "₹" . number_format($p3),
-                "label" => date('j M', strtotime('-12 days')),
-                "is_highest" => false,
-                "is_lowest" => false
-            ],
-            [
-                "recorded_price" => $p4,
-                "recorded_date" => date('Y-m-d', strtotime('-8 days')),
-                "formatted_price" => "₹" . number_format($p4),
-                "label" => date('j M', strtotime('-8 days')),
-                "is_highest" => false,
-                "is_lowest" => false
-            ],
-            [
-                "recorded_price" => $pLow,
-                "recorded_date" => date('Y-m-d', strtotime('-4 days')),
-                "formatted_price" => "₹" . number_format($pLow),
-                "label" => date('j M', strtotime('-4 days')),
-                "is_highest" => false,
-                "is_lowest" => true
-            ],
-            [
-                "recorded_price" => $cur,
-                "recorded_date" => date('Y-m-d'),
-                "formatted_price" => "₹" . number_format($cur),
-                "label" => "Today",
-                "is_highest" => false,
-                "is_lowest" => false
-            ]
-        ];
     }
+}
 
-    $prices = array_column($history, 'recorded_price');
-    $lowest = min($prices);
-    $highest = max($prices);
+if (!defined('TEST_RUNNER_ACTIVE') && (php_sapi_name() !== 'cli' || (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === realpath(__FILE__)))) {
+    global $conn;
+    if (isset($conn) && $conn instanceof PDO) {
+        $rawSearch = trim($_GET["product_id"] ?? $_GET["id"] ?? $_GET["product_name"] ?? $_GET["name"] ?? $_GET["query"] ?? "mob_s23");
+        $platformParam = trim($_GET["platform"] ?? "all");
 
-    $lowestDate = date('j M', strtotime('-4 days'));
-    $highestDate = date('j M', strtotime('-30 days'));
+        $service = new PriceHistoryService($conn);
+        $result = $service->getProductHistory($rawSearch, $platformParam);
 
-    foreach ($history as $h) {
-        if ($h['recorded_price'] == $lowest && !empty($h['recorded_date'])) {
-            $lowestDate = date('j M', strtotime($h['recorded_date']));
-        }
-        if ($h['recorded_price'] == $highest && !empty($h['recorded_date'])) {
-            $highestDate = date('j M', strtotime($h['recorded_date']));
-        }
+        $httpCode = $result['http_code'] ?? 200;
+        unset($result['http_code']);
+
+        http_response_code($httpCode);
+        echo json_encode($result, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT);
+        exit;
     }
-
-    $savings = max(0, $highest - $cur);
-    $savingsPercent = $highest > 0 ? (int)(($savings / $highest) * 100) : 0;
-
-    echo json_encode([
-        "status" => "success",
-        "success" => true,
-        "live_sync" => true,
-        "timestamp" => date('Y-m-d H:i:s'),
-        "last_updated_text" => "Updated today at " . date('h:i A'),
-        "product" => [
-            "id" => $prod['id'],
-            "name" => $prod['name'],
-            "brand" => $prod['brand'] ?? "",
-            "category" => $prod['category_name'] ?? "",
-            "current_price" => "₹" . number_format($cur),
-            "numeric_price" => $cur,
-            "lowest_recorded_price" => "₹" . number_format($lowest),
-            "lowest_numeric_price" => $lowest,
-            "lowest_recorded_date" => $lowestDate,
-            "highest_recorded_price" => "₹" . number_format($highest),
-            "highest_numeric_price" => $highest,
-            "highest_recorded_date" => $highestDate,
-            "savings_from_peak" => "₹" . number_format($savings),
-            "savings_percent" => $savingsPercent
-        ],
-        "history" => $history
-    ]);
-
-} catch (PDOException $e) {
-    http_response_code(500);
-    echo json_encode(["status" => "error", "success" => false, "message" => "Failed to load price history: " . $e->getMessage()]);
 }

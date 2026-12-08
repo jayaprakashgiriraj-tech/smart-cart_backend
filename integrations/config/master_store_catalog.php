@@ -12,8 +12,8 @@
       'delivery' => '⚡ Prime FREE Delivery Tomorrow, 11 AM',
       'seller' => 'Appario Retail (Amazon Fulfilled)',
       'offer' => 'Flat ₹1,250 Instant Discount on HDFC Bank Credit Cards',
-      'url' => 'https://www.amazon.in/dp/B0BY8MCQ9S',
-      'asin' => 'B0BY8MCQ9S',
+      'url' => 'https://www.amazon.in/s?k=Samsung+Galaxy+S23',
+      'asin' => '',
     ),
     'flipkart' => 
     array (
@@ -26,8 +26,8 @@
       'delivery' => '📦 Flipkart Plus FREE Delivery in 2 Days',
       'seller' => 'RetailNet (Flipkart Assured)',
       'offer' => '5% Unlimited Cashback on Flipkart Axis Bank Card',
-      'url' => 'https://www.flipkart.com/samsung-galaxy-s23-5g-phantom-black-128-gb/p/itm5b94ef418eb64',
-      'product_id' => 'itm5b94ef418eb64',
+      'url' => 'https://www.flipkart.com/search?q=Samsung+Galaxy+S23',
+      'product_id' => '',
     ),
   ),
   'mob_ip15' => 

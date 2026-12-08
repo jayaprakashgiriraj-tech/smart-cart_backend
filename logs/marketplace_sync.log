@@ -1,0 +1,5 @@
+[2026-11-24 09:28:03 CET] [Batch: batch_20261124_092803] [FAILED] Product: jbl_510bt | Platform: amazon | Attempt: 1 (0ms) [Code: AMAZON_CREDENTIALS_UNCONFIGURED] - Amazon PA-API / RapidAPI credentials are not configured in environment.
+[2026-11-24 09:28:03 CET] [Batch: batch_20261124_092803] [FAILED] Product: jbl_510bt | Platform: flipkart | Attempt: 1 (0ms) [Code: FLIPKART_CREDENTIALS_UNCONFIGURED] - Flipkart Affiliate credentials are not configured in environment.
+[2026-11-24 09:31:46 CET] [Batch: batch_20261124_093146] [FAILED] Product: jbl_510bt | Platform: amazon | Attempt: 1 (0ms) [Code: AMAZON_CREDENTIALS_UNCONFIGURED] - Amazon PA-API / RapidAPI credentials are not configured in environment.
+[2026-11-24 09:31:46 CET] [Batch: batch_20261124_093146] [FAILED] Product: jbl_510bt | Platform: flipkart | Attempt: 1 (0ms) [Code: FLIPKART_CREDENTIALS_UNCONFIGURED] - Flipkart Affiliate credentials are not configured in environment.
+[2026-11-24 14:32:42 IST] [Batch: test_audit_43] [SKIPPED] Product: probe | Platform: all | Attempt: 1 [Code: AUDIT_VERIFIED] - Phase 4.3 log write test

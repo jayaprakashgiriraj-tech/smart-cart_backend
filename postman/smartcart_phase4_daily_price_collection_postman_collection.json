@@ -1,0 +1,185 @@
+{
+  "info": {
+    "_postman_id": "smartcart-phase4-daily-price-collection-2026",
+    "name": "Smart Cart AI - Phase 4 Daily Price Collection & Sync Logs",
+    "description": "Postman test collection for Phase 4 Automated Daily Price Collection, Server-to-Server Authentication, and Audit Sync Logging.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost/smartcart_backend",
+      "type": "string"
+    },
+    {
+      "key": "internalSecret",
+      "value": "your_secure_ingestion_secret_here",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Daily Sync Engine Health Check",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Internal-Secret",
+            "value": "{{internalSecret}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"health\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "2. Security Test - Unauthorized Rejection",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"tracked_products\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "3. Fetch Tracked Products for Daily Sync",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Internal-Secret",
+            "value": "{{internalSecret}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"tracked_products\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "4. Collect Genuine Prices - Single Product",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Internal-Secret",
+            "value": "{{internalSecret}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"collect\",\n  \"product_id\": \"jbl_510bt\",\n  \"batch_id\": \"postman_manual_test_001\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "5. Batch Sync All Tracked Products",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Internal-Secret",
+            "value": "{{internalSecret}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"sync_all\",\n  \"batch_id\": \"postman_batch_test_001\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "6. Inspect Sync Logs & Failure Audit Trail",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-Internal-Secret",
+            "value": "{{internalSecret}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"logs\",\n  \"limit\": 25\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/integrations/daily_price_sync.php",
+          "host": ["{{baseUrl}}"],
+          "path": ["integrations", "daily_price_sync.php"]
+        }
+      }
+    },
+    {
+      "name": "7. Verify Price History Ledger",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/price_tracking/history.php?product_id=jbl_510bt",
+          "host": ["{{baseUrl}}"],
+          "path": ["price_tracking", "history.php"],
+          "query": [
+            {
+              "key": "product_id",
+              "value": "jbl_510bt"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
